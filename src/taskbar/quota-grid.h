@@ -695,7 +695,8 @@ static Grid BuildQuotaGrid(QuotaUiInstance& state) {
                 // Per-account show/hide checkboxes (checked = visible). Every column carries the
                 // same list; toggling sets global state, persists, and re-syncs all instances.
                 // The menu stays open for more toggles, even when one hides this column.
-                // UpdateQuotaUi gives each its account's usage, where a shortcut's text shows.
+                // UpdateQuotaUi gives each its account's usage, where a shortcut's text shows, and
+                // that text's color.
                 showSub = MenuFlyoutSubItem{};
                 showSub.Text(I18nText(locale, TrCtx(L"taskbar-action", L"Show on taskbar")));
                 SetXamlLanguage(showSub, locale);
@@ -706,6 +707,24 @@ static Grid BuildQuotaGrid(QuotaUiInstance& state) {
                                 ProviderDisplayName(accounts[k].provider));
                     toggle.IsChecked(!accounts[k].hidden);
                     SetXamlLanguage(toggle, locale);
+                    // The shortcut text takes the item's own brush in place of the theme's, in
+                    // each of its states: one per menu theme, so high contrast keeps the
+                    // system's colors.
+                    std::array<SolidColorBrush, 2> usageBrushes{nullptr, nullptr};
+                    try {
+                        usageBrushes = {SolidColorBrush{}, SolidColorBrush{}};
+                        auto themes = toggle.Resources().ThemeDictionaries();
+                        for (size_t theme = 0; theme < usageBrushes.size(); theme++) {
+                            ResourceDictionary states;
+                            for (PCWSTR state : {L"", L"PointerOver", L"Pressed", L"Disabled"}) {  // i18n-en
+                                std::wstring key = L"ToggleMenuFlyoutItemKeyboardAcceleratorTextForeground";  // i18n-en
+                                states.Insert(winrt::box_value(key + state), usageBrushes[theme]);
+                            }
+                            themes.Insert(winrt::box_value(theme ? L"Light" : L"Dark"), states);  // i18n-en
+                        }
+                    } catch (...) {
+                        Wh_Log(L"Menu usage colors failed to apply");
+                    }
                     int toggleIndex = (int)k;
                     uint64_t toggleIdentity = AccountIdentityHash(accounts[k]);
                     auto toggleToken = toggle.Click(
@@ -726,7 +745,7 @@ static Grid BuildQuotaGrid(QuotaUiInstance& state) {
                             SetAccountVisibility(toggleIdentity, visible);
                         });
                     state.menuItemClickHandlers.push_back({toggle, toggleToken});
-                    state.accountToggleItems.push_back({toggleIndex, toggle});
+                    state.accountToggleItems.push_back({toggleIndex, toggle, usageBrushes});
                     showSub.Items().Append(toggle);
                 }
                 // Opens the submenu as soon as the pointer enters it or clicks it, even when the

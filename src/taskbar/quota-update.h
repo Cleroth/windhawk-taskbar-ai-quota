@@ -366,8 +366,11 @@ static void UpdateQuotaUi(QuotaUiInstance& state) {
         // last visible account can't be hidden, so its checkbox and Hide item are disabled. Each
         // checkbox ends with its account's usage at a glance, hidden accounts' too: the
         // percentage as the taskbar shows it (used or left; three digits at most), after when it
-        // was read once it is out of date; nothing without a reading.
+        // was read once it is out of date; nothing without a reading. Its color, on a dark and on
+        // a light menu: the reading's usage color as text, or once out of date the system's
+        // secondary text color (WinUI 2), whether or not the checkbox is disabled.
         std::vector<std::wstring> usageTexts(accounts.size());
+        std::vector<std::array<uint32_t, 2>> usageInks(accounts.size(), {0xC5FFFFFF, 0x9E000000});
         for (size_t i = 0; i < accounts.size() && !state.accountToggleItems.empty(); i++) {
             AccountUsageSummary usage = AccountUsageSummaryFor(settings, accounts[i], data[i], now);
             if (usage.pct < 0) continue;
@@ -375,10 +378,15 @@ static void UpdateQuotaUi(QuotaUiInstance& state) {
             usageTexts[i] = I18nFixed(state.buildLocale, std::min(shown, 999.0), 0) + L"%";
             std::wstring read = usage.stale ? FormatReadingTime(data[i].lastSuccessMs, now) : std::wstring();
             if (!read.empty()) usageTexts[i] = read + L" \u00B7 " + usageTexts[i];
+            if (!usage.stale) {
+                uint32_t color = UsageColor(usage.pct, false, display.yellowThreshold, display.orangeThreshold,
+                                            display.redThreshold, display.usageColors);
+                usageInks[i] = {0xFF000000 | UsageTextColor(color, false), 0xFF000000 | UsageTextColor(color, true)};
+            }
         }
         int visibleCount = (int)std::count_if(accounts.begin(), accounts.end(),
             [](const AccountConfig& account) { return !account.hidden; });
-        for (auto& [idx, item] : state.accountToggleItems) {
+        for (auto& [idx, item, usageBrushes] : state.accountToggleItems) {
             if (!item || idx < 0 || idx >= (int)accounts.size()) continue;
             bool checked = !accounts[idx].hidden;
             if (item.IsChecked() != checked) item.IsChecked(checked);
@@ -386,6 +394,10 @@ static void UpdateQuotaUi(QuotaUiInstance& state) {
             if (item.IsEnabled() != enabled) item.IsEnabled(enabled);
             if (std::wstring_view(item.KeyboardAcceleratorTextOverride()) != usageTexts[idx]) {
                 item.KeyboardAcceleratorTextOverride(usageTexts[idx]);
+            }
+            for (size_t theme = 0; theme < usageBrushes.size(); theme++) {
+                auto color = ArgbColor(usageInks[idx][theme]);
+                if (usageBrushes[theme] && usageBrushes[theme].Color() != color) usageBrushes[theme].Color(color);
             }
         }
         for (size_t i = 0; i < state.accountRefs.size(); i++) {

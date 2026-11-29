@@ -9,7 +9,7 @@
 // @description:pt-BR Mostra barras configuráveis das cotas de assinaturas de agentes de IA e LLMs da Anthropic, OpenAI, Google Antigravity, GitHub Copilot e OpenCode Go na barra de tarefas do Windows 11
 // @description:ru-RU Показывает настраиваемые полосы квот подписок на ИИ-агентов и LLM от Anthropic, OpenAI, Google Antigravity, GitHub Copilot и OpenCode Go на панели задач Windows 11
 // @description:zh-CN 在 Windows 11 任务栏上以可配置的条形显示 Anthropic、OpenAI、Google Antigravity、GitHub Copilot 和 OpenCode Go 的 AI 智能体/LLM 订阅配额
-// @version         2.28.0
+// @version         2.29.0
 // @author          Cleroth
 // @github          https://github.com/Cleroth
 // @include         explorer.exe
@@ -10951,6 +10951,14 @@ struct RoutedHandler {
     winrt::Windows::Foundation::IInspectable handler{nullptr};
 };
 
+// A "Show on taskbar" menu entry: its account's index and the brushes of its usage text, on a
+// dark and on a light menu.
+struct AccountToggleItem {
+    int index = 0;
+    ToggleMenuFlyoutItem item{nullptr};
+    std::array<SolidColorBrush, 2> usageBrushes{nullptr, nullptr};
+};
+
 // A sparkline chart's elements: placed in the face, its plot's background, its shapes in
 // SparkShape order (created by UpdateAccountTile), its key, and on the weekly chart the extra
 // usage's key and number in their panel.
@@ -11304,9 +11312,9 @@ struct QuotaUiInstance {
     DispatcherTimer paceTimer{nullptr};
     winrt::event_token paceTimerToken{};
     FlyoutUi flyout;
-    // Per-account show/hide toggle items, paired with their account index, for cross-instance
-    // IsChecked/IsEnabled sync in UpdateQuotaUi (Click is revoked via menuItemClickHandlers).
-    std::vector<std::pair<int, ToggleMenuFlyoutItem>> accountToggleItems;
+    // Per-account show/hide toggle items, for cross-instance IsChecked/IsEnabled sync and their
+    // usage text in UpdateQuotaUi (Click is revoked via menuItemClickHandlers).
+    std::vector<AccountToggleItem> accountToggleItems;
     // The show/hide toggle whose click asked to keep its menu open: the menu's next close request
     // is cancelled and the submenu reopens with the toggle focused. The timer drops a request
     // that no close request followed.
@@ -25992,7 +26000,8 @@ static Grid BuildQuotaGrid(QuotaUiInstance& state) {
                 // Per-account show/hide checkboxes (checked = visible). Every column carries the
                 // same list; toggling sets global state, persists, and re-syncs all instances.
                 // The menu stays open for more toggles, even when one hides this column.
-                // UpdateQuotaUi gives each its account's usage, where a shortcut's text shows.
+                // UpdateQuotaUi gives each its account's usage, where a shortcut's text shows, and
+                // that text's color.
                 showSub = MenuFlyoutSubItem{};
                 showSub.Text(I18nText(locale, TrCtx(L"taskbar-action", L"Show on taskbar")));
                 SetXamlLanguage(showSub, locale);
@@ -26003,6 +26012,24 @@ static Grid BuildQuotaGrid(QuotaUiInstance& state) {
                                 ProviderDisplayName(accounts[k].provider));
                     toggle.IsChecked(!accounts[k].hidden);
                     SetXamlLanguage(toggle, locale);
+                    // The shortcut text takes the item's own brush in place of the theme's, in
+                    // each of its states: one per menu theme, so high contrast keeps the
+                    // system's colors.
+                    std::array<SolidColorBrush, 2> usageBrushes{nullptr, nullptr};
+                    try {
+                        usageBrushes = {SolidColorBrush{}, SolidColorBrush{}};
+                        auto themes = toggle.Resources().ThemeDictionaries();
+                        for (size_t theme = 0; theme < usageBrushes.size(); theme++) {
+                            ResourceDictionary states;
+                            for (PCWSTR state : {L"", L"PointerOver", L"Pressed", L"Disabled"}) {  // i18n-en
+                                std::wstring key = L"ToggleMenuFlyoutItemKeyboardAcceleratorTextForeground";  // i18n-en
+                                states.Insert(winrt::box_value(key + state), usageBrushes[theme]);
+                            }
+                            themes.Insert(winrt::box_value(theme ? L"Light" : L"Dark"), states);  // i18n-en
+                        }
+                    } catch (...) {
+                        Wh_Log(L"Menu usage colors failed to apply");
+                    }
                     int toggleIndex = (int)k;
                     uint64_t toggleIdentity = AccountIdentityHash(accounts[k]);
                     auto toggleToken = toggle.Click(
@@ -26023,7 +26050,7 @@ static Grid BuildQuotaGrid(QuotaUiInstance& state) {
                             SetAccountVisibility(toggleIdentity, visible);
                         });
                     state.menuItemClickHandlers.push_back({toggle, toggleToken});
-                    state.accountToggleItems.push_back({toggleIndex, toggle});
+                    state.accountToggleItems.push_back({toggleIndex, toggle, usageBrushes});
                     showSub.Items().Append(toggle);
                 }
                 // Opens the submenu as soon as the pointer enters it or clicks it, even when the
@@ -26560,8 +26587,11 @@ static void UpdateQuotaUi(QuotaUiInstance& state) {
         // last visible account can't be hidden, so its checkbox and Hide item are disabled. Each
         // checkbox ends with its account's usage at a glance, hidden accounts' too: the
         // percentage as the taskbar shows it (used or left; three digits at most), after when it
-        // was read once it is out of date; nothing without a reading.
+        // was read once it is out of date; nothing without a reading. Its color, on a dark and on
+        // a light menu: the reading's usage color as text, or once out of date the system's
+        // secondary text color (WinUI 2), whether or not the checkbox is disabled.
         std::vector<std::wstring> usageTexts(accounts.size());
+        std::vector<std::array<uint32_t, 2>> usageInks(accounts.size(), {0xC5FFFFFF, 0x9E000000});
         for (size_t i = 0; i < accounts.size() && !state.accountToggleItems.empty(); i++) {
             AccountUsageSummary usage = AccountUsageSummaryFor(settings, accounts[i], data[i], now);
             if (usage.pct < 0) continue;
@@ -26569,10 +26599,15 @@ static void UpdateQuotaUi(QuotaUiInstance& state) {
             usageTexts[i] = I18nFixed(state.buildLocale, std::min(shown, 999.0), 0) + L"%";
             std::wstring read = usage.stale ? FormatReadingTime(data[i].lastSuccessMs, now) : std::wstring();
             if (!read.empty()) usageTexts[i] = read + L" \u00B7 " + usageTexts[i];
+            if (!usage.stale) {
+                uint32_t color = UsageColor(usage.pct, false, display.yellowThreshold, display.orangeThreshold,
+                                            display.redThreshold, display.usageColors);
+                usageInks[i] = {0xFF000000 | UsageTextColor(color, false), 0xFF000000 | UsageTextColor(color, true)};
+            }
         }
         int visibleCount = (int)std::count_if(accounts.begin(), accounts.end(),
             [](const AccountConfig& account) { return !account.hidden; });
-        for (auto& [idx, item] : state.accountToggleItems) {
+        for (auto& [idx, item, usageBrushes] : state.accountToggleItems) {
             if (!item || idx < 0 || idx >= (int)accounts.size()) continue;
             bool checked = !accounts[idx].hidden;
             if (item.IsChecked() != checked) item.IsChecked(checked);
@@ -26580,6 +26615,10 @@ static void UpdateQuotaUi(QuotaUiInstance& state) {
             if (item.IsEnabled() != enabled) item.IsEnabled(enabled);
             if (std::wstring_view(item.KeyboardAcceleratorTextOverride()) != usageTexts[idx]) {
                 item.KeyboardAcceleratorTextOverride(usageTexts[idx]);
+            }
+            for (size_t theme = 0; theme < usageBrushes.size(); theme++) {
+                auto color = ArgbColor(usageInks[idx][theme]);
+                if (usageBrushes[theme] && usageBrushes[theme].Color() != color) usageBrushes[theme].Color(color);
             }
         }
         for (size_t i = 0; i < state.accountRefs.size(); i++) {

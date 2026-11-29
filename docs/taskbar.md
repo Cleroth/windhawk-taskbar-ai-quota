@@ -55,8 +55,8 @@ Click a column to refresh it. Right-click it for Settings, Usage history, Refres
 actions, **Hide**, and **Show on taskbar**: show/hide toggles that keep the menu open while you
 toggle several accounts. Each toggle ends with its account's usage at a glance, as the
 [Accounts page](settings.md#accounts) shows it (the weekly quota's percentage, used or left as
-the bar mode says), after the time it was read once it is out of date, and nothing without a
-reading. The last visible account can't be hidden.
+the bar mode says, in its usage color), in grey after the time it was read once it is out of
+date, and nothing without a reading. The last visible account can't be hidden.
 
 Hidden accounts keep being polled, every hour by default, without taskbar bars, threshold
 notifications or status page reads on their behalf; **Settings > Behavior > Hidden accounts**

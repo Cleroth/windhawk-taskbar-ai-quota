@@ -74,6 +74,14 @@ struct RoutedHandler {
     winrt::Windows::Foundation::IInspectable handler{nullptr};
 };
 
+// A "Show on taskbar" menu entry: its account's index and the brushes of its usage text, on a
+// dark and on a light menu.
+struct AccountToggleItem {
+    int index = 0;
+    ToggleMenuFlyoutItem item{nullptr};
+    std::array<SolidColorBrush, 2> usageBrushes{nullptr, nullptr};
+};
+
 // A sparkline chart's elements: placed in the face, its plot's background, its shapes in
 // SparkShape order (created by UpdateAccountTile), its key, and on the weekly chart the extra
 // usage's key and number in their panel.
@@ -427,9 +435,9 @@ struct QuotaUiInstance {
     DispatcherTimer paceTimer{nullptr};
     winrt::event_token paceTimerToken{};
     FlyoutUi flyout;
-    // Per-account show/hide toggle items, paired with their account index, for cross-instance
-    // IsChecked/IsEnabled sync in UpdateQuotaUi (Click is revoked via menuItemClickHandlers).
-    std::vector<std::pair<int, ToggleMenuFlyoutItem>> accountToggleItems;
+    // Per-account show/hide toggle items, for cross-instance IsChecked/IsEnabled sync and their
+    // usage text in UpdateQuotaUi (Click is revoked via menuItemClickHandlers).
+    std::vector<AccountToggleItem> accountToggleItems;
     // The show/hide toggle whose click asked to keep its menu open: the menu's next close request
     // is cancelled and the submenu reopens with the toggle focused. The timer drops a request
     // that no close request followed.
